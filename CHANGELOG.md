@@ -13,6 +13,35 @@ DexPay, en page hébergée. Version mineure : rien ne change pour les projets qu
 - **Route `POST {webhook_path}/dexpay`** et sa méthode sur le contrôleur, comme les sept autres.
 - **Cas `Gateway::DexPay`** dans l'enum, avec son libellé et ses pays.
 
+### Éprouvée contre leur bac à sable le 26 novembre 2026
+
+Clés de test, session créée, paiement validé à la main sur leur page (elle
+refuse les clients automatisés), notification reçue sur un serveur public et
+relevée dans son journal. Ce qui était supposé est désormais constaté :
+
+- **La signature est bien le HMAC-SHA256 du corps brut avec la clé secrète**,
+  en hexadécimal minuscule, sans préfixe. Les trois hypothèses concurrentes ont
+  été essayées et aucune ne correspond : signature avec la clé publique,
+  horodatage préfixé au corps, simple empreinte du corps. C'était le point le
+  plus coûteux à rater, puisqu'une erreur ici refuse chaque notification en 403
+  sans que rien ne le signale.
+- **Le corps arrive à plat**, sans enveloppe `data`, et le succès s'écrit
+  `completed`. La forme imbriquée de leur référence des événements reste
+  acceptée, au cas où elle existe ailleurs.
+- **La réponse de création ne porte ni `id` ni `transaction_id`** à la racine
+  de son bloc `data`. En bac à sable une tentative est ouverte d'office et
+  l'identifiant vit sous `payment_attempt`.
+- **La lecture d'une session rend le corps à plat**, à la différence de la
+  création, et elle porte le montant : le règlement depuis la page de retour
+  peut donc contrôler qu'on a été payé ce qu'on attendait.
+- **Une référence en double répond 400**, et non le 409 annoncé.
+- **Le montant est sans décimale** : 1 000 envoyé, 1 000 XOF rendu.
+- **C'est la clé qui choisit le bac à sable**, pas l'hôte (`isSandbox: true` sur
+  une clé `pk_test_`).
+
+Le corps exact reçu ce jour-là est figé dans `DexPayGatewayTest` : ce n'est pas
+une reconstitution, c'est ce que leur serveur a envoyé.
+
 ### Ce que leur documentation ne tranche pas
 
 Neuf points se contredisent d'une page à l'autre de `docs.dexpay.africa`. Chacun a été traité en acceptant les deux formes plutôt qu'en pariant sur l'une, parce que se tromper signifierait des paiements encaissés que la plateforme ignore. Les trois qui comptent :

@@ -343,3 +343,48 @@ it('lit le statut d une session par notre propre reference', function () {
 
     expect($regle->status)->toBe(TransactionStatus::Completed);
 });
+
+it('encaisse la notification reelle relevee sur leur bac a sable', function () {
+    Event::fake([PaymentCompleted::class]);
+
+    Transaction::create([
+        'gateway' => 'dexpay',
+        'reference' => 'RECETTE-153556',
+        'amount' => 1000,
+        'currency' => 'XOF',
+        'status' => TransactionStatus::Pending,
+    ]);
+
+    /*
+     * Le corps EXACT reçu de DexPay le 26 novembre 2026 à 15h45, octet pour
+     * octet, après un paiement validé sur leur page de bac à sable. Ce n'est
+     * pas une reconstitution : il a été relevé dans le journal du serveur qui
+     * l'a reçu.
+     *
+     * Il tranche trois choses que leur documentation donnait en double :
+     * le corps arrive À PLAT et non sous une clé « data », le succès s'écrit
+     * « completed », et la signature est bien le HMAC-SHA256 du corps brut
+     * avec la clé secrète du compte. Les trois hypothèses concurrentes
+     * (signature avec la clé publique, horodatage préfixé au corps, simple
+     * empreinte du corps) ont été essayées et aucune ne correspond.
+     */
+    $corps = '{"event":"checkout.completed","reference":"RECETTE-153556","checkout_session_id":"6b0851de0e6f0ae4570e2e04","transaction_id":"6b0851df0e6f0ae4570e2e0e","status":"completed","amount":1000,"currency":"XOF","timestamp":"2026-11-26T15:45:02.419Z","payment_attempt_id":"6b0851df0e6f0ae4570e2e10","operator":"sandbox","payment_method":"mobile_money","customer":{"name":"Sandbox User","phone":"+221000000000","email":"sandbox@example.com"},"metadata":{"merchant_id":"69ef5a07c417cdf400e9f16a"}}';
+
+    $response = test()->call('POST', '/afripay/webhooks/dexpay', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_X_WEBHOOK_SIGNATURE' => hash_hmac('sha256', $corps, 'sk_test_cle_secrete'),
+        'HTTP_X_WEBHOOK_EVENT' => 'checkout.completed',
+        // Envoyé par DexPay mais JAMAIS signé : il ne peut servir à rien.
+        'HTTP_X_WEBHOOK_TIMESTAMP' => '2026-11-26T15:45:02.420Z',
+        'HTTP_USER_AGENT' => 'DexPay-Webhook/1.0',
+    ], $corps);
+
+    $response->assertOk()->assertJson(['status' => 'ok']);
+
+    $transaction = Transaction::where('reference', 'RECETTE-153556')->first();
+
+    expect($transaction->status)->toBe(TransactionStatus::Completed)
+        ->and($transaction->gateway_reference)->toBe('6b0851df0e6f0ae4570e2e0e');
+
+    Event::assertDispatched(PaymentCompleted::class);
+});
