@@ -1,19 +1,17 @@
 # Changelog
 
-## 2.3.0
+## 2.3.1
 
-DexPay, en page hébergée. Version mineure : rien ne change pour les projets qui ne l'activent pas.
+DexPay éprouvée contre son API, et alignée sur ce qu'elle rend vraiment. Correctif : rien ne change pour les projets qui ne l'activent pas.
 
-**Cette passerelle n'a pas encore vu leur API.** Elle est écrite d'après la documentation de DexPay, qui se contredit sur plusieurs points décisifs, et elle est livrée désactivée. Elle ne doit pas encaisser un franc avant d'être passée sur leur bac à sable.
+La 2.3.0 a été publiée sur la foi de la documentation seule. Cette version la confronte au réel.
 
-### Ajouté
+### Corrigé
 
-- **Passerelle `dexpay`** (Sénégal, Côte d'Ivoire, Cameroun, Bénin, Burkina, Guinée selon ce que le compte a d'activé). Un POST ouvre une session de paiement, DexPay rend une adresse de page hébergée où le client choisit Wave, Orange Money ou sa carte. Même forme que PayTech et Bictorys : une URL à ouvrir, un webhook qui règle. Elle implémente `SettlesFromGateway`.
-- **`SignatureVerifier::verifyDexPaySignature()`** : HMAC-SHA256 du corps brut, hexadécimal minuscule, comparé à temps constant.
-- **Route `POST {webhook_path}/dexpay`** et sa méthode sur le contrôleur, comme les sept autres.
-- **Cas `Gateway::DexPay`** dans l'enum, avec son libellé et ses pays.
+- **`identifiant()` lit là où l'identifiant se trouve vraiment.** La réponse de création ne porte ni `id` ni `transaction_id` à la racine de son bloc `data` : en bac à sable il vit sous `payment_attempt`, et l'identifiant de session n'apparaît qu'à la lecture. La version précédente laissait donc `gateway_reference` vide à l'ouverture d'un paiement. Sans conséquence sur l'encaissement, le webhook portant bien `transaction_id` à sa racine, mais le lien vers leur tableau de bord manquait.
+- **Les fixtures des essais ne sont plus inventées.** Ce sont les réponses relevées sur leur API, y compris le corps exact d'une notification reçue après un paiement réel en bac à sable.
 
-### Éprouvée contre leur bac à sable le 26 novembre 2026
+### Ce que la recette a établi
 
 Clés de test, session créée, paiement validé à la main sur leur page (elle
 refuse les clients automatisés), notification reçue sur un serveur public et
@@ -41,6 +39,19 @@ relevée dans son journal. Ce qui était supposé est désormais constaté :
 
 Le corps exact reçu ce jour-là est figé dans `DexPayGatewayTest` : ce n'est pas
 une reconstitution, c'est ce que leur serveur a envoyé.
+
+## 2.3.0
+
+DexPay, en page hébergée. Version mineure : rien ne change pour les projets qui ne l'activent pas.
+
+**Cette passerelle n'a pas encore vu leur API.** Elle est écrite d'après la documentation de DexPay, qui se contredit sur plusieurs points décisifs, et elle est livrée désactivée. Elle ne doit pas encaisser un franc avant d'être passée sur leur bac à sable.
+
+### Ajouté
+
+- **Passerelle `dexpay`** (Sénégal, Côte d'Ivoire, Cameroun, Bénin, Burkina, Guinée selon ce que le compte a d'activé). Un POST ouvre une session de paiement, DexPay rend une adresse de page hébergée où le client choisit Wave, Orange Money ou sa carte. Même forme que PayTech et Bictorys : une URL à ouvrir, un webhook qui règle. Elle implémente `SettlesFromGateway`.
+- **`SignatureVerifier::verifyDexPaySignature()`** : HMAC-SHA256 du corps brut, hexadécimal minuscule, comparé à temps constant.
+- **Route `POST {webhook_path}/dexpay`** et sa méthode sur le contrôleur, comme les sept autres.
+- **Cas `Gateway::DexPay`** dans l'enum, avec son libellé et ses pays.
 
 ### Ce que leur documentation ne tranche pas
 
