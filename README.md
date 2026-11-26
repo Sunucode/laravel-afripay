@@ -52,7 +52,7 @@ AfriPay::via('orange_money')->charge([...]);
 | **PayDunya** | SN, CI, BJ, TG, BF, ML | Multi-canal | Production |
 | **PayTech** | SN | Multi-canal | Production |
 | **Bictorys** | SN, CI (autres selon le compte) | Multi-canal | Production |
-| **DexPay** | SN, CI, CM, BJ, BF, GN (selon le compte) | Multi-canal | Non éprouvée |
+| **DexPay** | SN, CI, CM, BJ, BF, GN (selon le compte) | Multi-canal | Production |
 | **Stripe** | Global | Carte bancaire | Production |
 | **PayPal** | Global | International | Production |
 
@@ -162,9 +162,9 @@ BICTORYS_WEBHOOK_SECRET=...
 BICTORYS_API_URL=https://api.test.bictorys.com
 BICTORYS_COUNTRY=SN
 
-# DexPay — livré désactivé. NON ÉPROUVÉE contre leur API : écrite d'après une
-# documentation qui se contredit sur plusieurs points (voir le CHANGELOG).
-# Ne pas l'activer en production avant de l'avoir passée sur leur bac à sable.
+# DexPay — livré désactivé. Éprouvée contre leur bac à sable le 26/11/2026,
+# signature comprise (voir le CHANGELOG). Les clés décident du mode : une clé
+# pk_test_ place la session en bac à sable quelle que soit l'adresse.
 AFRIPAY_DEXPAY_ENABLED=true
 # Clé publique (x-api-key) : ouvre les sessions, lit les statuts
 DEXPAY_API_KEY=pk_test_...
