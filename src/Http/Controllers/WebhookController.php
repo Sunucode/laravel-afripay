@@ -134,6 +134,34 @@ class WebhookController extends Controller
         ]);
     }
 
+    /**
+     * DexPay. Une seule signature possible, le HMAC du corps brut : pas de
+     * repli sur une clé statique comme chez Bictorys, donc une notification
+     * non signée est refusée tout court.
+     *
+     * `$request->getContent()` rend le corps tel qu'il est arrivé. C'est le
+     * seul qui vaille : DexPay signe les octets reçus, et `$request->all()`
+     * les a déjà traversés en tableau.
+     */
+    public function dexpay(Request $request): JsonResponse
+    {
+        Log::info('AfriPay: DexPay webhook received');
+
+        $signature = $request->header('X-Webhook-Signature', '');
+
+        if (! $this->manager->verifyWebhookSignature('dexpay', $signature, $request->getContent())) {
+            Log::warning('AfriPay: DexPay signature verification failed');
+
+            return response()->json(['error' => 'Invalid signature'], 403);
+        }
+
+        $transaction = $this->manager->handleWebhook('dexpay', $request->all());
+
+        return response()->json([
+            'status' => $transaction ? 'ok' : 'ignored',
+        ]);
+    }
+
     public function paypal(Request $request): JsonResponse
     {
         Log::info('AfriPay: PayPal webhook received');

@@ -11,6 +11,7 @@ enum Gateway: string
     case PayPal = 'paypal';
     case PayTech = 'paytech';
     case Bictorys = 'bictorys';
+    case DexPay = 'dexpay';
 
     public function label(): string
     {
@@ -22,6 +23,7 @@ enum Gateway: string
             self::PayPal => 'PayPal',
             self::PayTech => 'PayTech',
             self::Bictorys => 'Bictorys',
+            self::DexPay => 'DexPay',
         };
     }
 
@@ -42,6 +44,9 @@ enum Gateway: string
             // portés par le réglage `BICTORYS_COUNTRY`, pas par cette liste.
             // Seuls SN et CI sont confirmés par leurs tests de sandbox.
             self::Bictorys => ['SN', 'CI', 'BF', 'ML', 'TG', 'BJ'],
+            // Les six pays que leur catalogue d'opérateurs accepte en filtre.
+            // Ce qui est réellement ouvert dépend du compte marchand.
+            self::DexPay => ['SN', 'CI', 'CM', 'BJ', 'BF', 'GN'],
             self::Stripe => [],  // Global
             self::PayPal => [],  // Global
         };
@@ -49,7 +54,7 @@ enum Gateway: string
 
     public function isLocal(): bool
     {
-        return in_array($this, [self::Wave, self::OrangeMoney, self::PayDunya, self::PayTech, self::Bictorys]);
+        return in_array($this, [self::Wave, self::OrangeMoney, self::PayDunya, self::PayTech, self::Bictorys, self::DexPay]);
     }
 
     public function isGlobal(): bool

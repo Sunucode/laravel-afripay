@@ -14,6 +14,7 @@ use SunuCode\AfriPay\Events\PaymentFailed;
 use SunuCode\AfriPay\Events\PaymentInitiated;
 use SunuCode\AfriPay\Events\PaymentRefunded;
 use SunuCode\AfriPay\Gateways\BictorysGateway;
+use SunuCode\AfriPay\Gateways\DexPayGateway;
 use SunuCode\AfriPay\Gateways\OrangeMoneyGateway;
 use SunuCode\AfriPay\Gateways\PayDunyaGateway;
 use SunuCode\AfriPay\Gateways\PayPalGateway;
@@ -409,6 +410,7 @@ class PaymentManager
             'paypal' => new PayPalGateway($config),
             'paytech' => new PayTechGateway($config),
             'bictorys' => new BictorysGateway($config),
+            'dexpay' => new DexPayGateway($config),
             default => throw new \InvalidArgumentException("Gateway [{$name}] is not supported. Use AfriPay::extend() to register custom gateways."),
         };
     }

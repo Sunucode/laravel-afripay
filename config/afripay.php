@@ -219,6 +219,21 @@ return [
         | configured separately in their dashboard.
         | Docs: https://docs.bictorys.com/docs/integration
         */
+        'dexpay' => [
+            'enabled' => env('AFRIPAY_DEXPAY_ENABLED', false),
+            // Clé publique (x-api-key) : ouvre les sessions, lit les statuts.
+            'api_key' => env('DEXPAY_API_KEY'),
+            // Clé secrète : elle ne part JAMAIS dans un appel, elle signe les
+            // webhooks entrants. DexPay n'a pas de secret de webhook séparé,
+            // donc faire tourner la clé change aussi la signature reçue.
+            'api_secret' => env('DEXPAY_API_SECRET'),
+            // Bac à sable : https://api-sandbox.dexpay.africa/api/v1
+            // Leur documentation se contredit sur ce qui choisit le bac à
+            // sable, l'hôte ou le préfixe de la clé (pk_test_ / pk_live_).
+            // L'adresse est donc réglable, et les deux peuvent s'accorder.
+            'base_url' => env('DEXPAY_API_URL', 'https://api.dexpay.africa/api/v1'),
+        ],
+
         'bictorys' => [
             'enabled' => env('AFRIPAY_BICTORYS_ENABLED', false),
             // Public key (X-Api-Key): charges and status reads.
