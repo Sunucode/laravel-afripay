@@ -58,8 +58,14 @@ class DexPayGateway extends AbstractGateway implements SettlesFromGateway
             'item_name' => $params['description'] ?? 'Paiement '.$reference,
             'amount' => $amount,
             'currency' => $currency,
-            'success_url' => $params['success_url'],
-            'failure_url' => $params['error_url'],
+            // La référence voyage dans l'adresse de retour, comme chez PayDunya
+            // et PayTech. DEXPAY N'AJOUTE RIEN À CETTE ADRESSE : vérifié le
+            // 26 novembre 2026 sur un paiement réel, l'acheteur revient sur
+            // une adresse nue, sans référence ni identifiant. Sans ce repère,
+            // une page de retour ne sait pas quelle commande vient d'être
+            // payée, et ne peut donc ni l'afficher ni livrer quoi que ce soit.
+            'success_url' => $this->avecLaReference($params['success_url'], $reference),
+            'failure_url' => $this->avecLaReference($params['error_url'], $reference),
             // Déclaré session par session : DexPay n'a pas de réglage de
             // webhook côté tableau de bord pour l'encaissement. Oublier cette
             // adresse, c'est n'être jamais prévenu qu'on a été payé.
@@ -292,6 +298,17 @@ class DexPayGateway extends AbstractGateway implements SettlesFromGateway
         }
 
         return null;
+    }
+
+    /**
+     * L'adresse de retour, avec la référence du paiement accrochée.
+     *
+     * Une adresse qui porte déjà une interrogation garde la sienne : le
+     * paramètre s'ajoute, il ne remplace pas.
+     */
+    private function avecLaReference(string $url, string $reference): string
+    {
+        return $url.(str_contains($url, '?') ? '&' : '?').'reference='.rawurlencode($reference);
     }
 
     /**

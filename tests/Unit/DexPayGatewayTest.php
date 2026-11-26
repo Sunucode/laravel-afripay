@@ -116,8 +116,11 @@ it('ouvre une session avec le corps attendu par DexPay', function () {
             && $body['item_name'] === 'Annales ASECNA'
             && $body['amount'] === 1500
             && $body['currency'] === 'XOF'
-            && $body['success_url'] === 'https://prepa.sn/retour'
-            && $body['failure_url'] === 'https://prepa.sn/erreur'
+            // La référence voyage dans l'adresse de retour : DexPay n'ajoute
+            // rien de son côté, et sans elle la page de retour ne sait pas
+            // quelle commande vient d'être payée.
+            && $body['success_url'] === 'https://prepa.sn/retour?reference=CMD-26-0001'
+            && $body['failure_url'] === 'https://prepa.sn/erreur?reference=CMD-26-0001'
             // Déclarée session par session : sans elle, on n'est jamais
             // prévenu d'un paiement.
             && str_ends_with($body['webhook_url'], '/afripay/webhooks/dexpay');
@@ -387,4 +390,22 @@ it('encaisse la notification reelle relevee sur leur bac a sable', function () {
         ->and($transaction->gateway_reference)->toBe('6b0851df0e6f0ae4570e2e0e');
 
     Event::assertDispatched(PaymentCompleted::class);
+});
+
+it('accroche la reference sans ecraser une interrogation deja presente', function () {
+    Http::fake([DEXPAY_SESSIONS => Http::response(dexpaySession('CMD-26-0012'), 201)]);
+
+    app(PaymentManager::class)->via('dexpay')->charge([
+        'amount' => 1500,
+        'reference' => 'CMD-26-0012',
+        'success_url' => 'https://prepa.sn/retour?langue=fr',
+        'error_url' => 'https://prepa.sn/erreur',
+    ]);
+
+    Http::assertSent(function ($request) {
+        $body = $request->data();
+
+        return $body['success_url'] === 'https://prepa.sn/retour?langue=fr&reference=CMD-26-0012'
+            && $body['failure_url'] === 'https://prepa.sn/erreur?reference=CMD-26-0012';
+    });
 });

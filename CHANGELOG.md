@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.2
+
+DexPay : l'acheteur revenait sur une page qui ne savait pas ce qu'il avait payé.
+
+### Corrigé
+
+- **La référence voyage désormais dans l'adresse de retour**, comme chez PayDunya et PayTech. **DexPay n'ajoute rien à cette adresse** : vérifié le 26 novembre 2026 sur un paiement réel, l'acheteur revient sur l'adresse nue, sans référence, sans identifiant de transaction, sans statut. Leur documentation ne promet d'ailleurs aucun paramètre.
+
+  Sans ce repère, une page de retour ne sait pas quelle commande vient d'être payée. Sur prepa.sn, cela s'est traduit par un acheteur qui avait réellement payé et qui est resté devant une page se rechargeant toutes les dix secondes, sans jamais voir son document. L'argent était encaissé, la commande réglée, le document prêt : seule l'adresse de retour ne disait pas laquelle.
+
 ## 2.3.1
 
 DexPay éprouvée contre son API, et alignée sur ce qu'elle rend vraiment. Correctif : rien ne change pour les projets qui ne l'activent pas.
