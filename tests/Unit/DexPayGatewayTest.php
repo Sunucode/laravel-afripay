@@ -29,18 +29,38 @@ uses(TestCase::class);
 
 const DEXPAY_SESSIONS = 'api-sandbox.dexpay.africa/api/v1/checkout-sessions';
 
-function dexpaySession(string $reference, string $paymentUrl = 'https://pay.dexpay.africa/checkout/abc'): array
+/**
+ * La réponse de création, relevée sur leur bac à sable le 26 novembre 2026,
+ * et non inventée d'après leur documentation.
+ *
+ * Deux choses qu'elle apprend et que la documentation ne dit pas : la racine
+ * de `data` ne porte NI `id` NI `transaction_id`, et le bac à sable ouvre
+ * d'office une tentative de paiement sous `payment_attempt`, ce qui n'arrive
+ * pas en production.
+ */
+function dexpaySession(string $reference, string $paymentUrl = 'https://checkout.dexpay.africa/sandbox/REF'): array
 {
     return [
-        'status' => 'success',
-        'message' => 'Checkout session created',
+        'status' => 201,
+        'message' => 'Checkout session created successfully (Sandbox mode - Payment attempt auto-created)',
         'data' => [
             'reference' => $reference,
             'amount' => 1500,
             'currency' => 'XOF',
+            'success_url' => 'https://prepa.sn/retour',
+            'failure_url' => 'https://prepa.sn/erreur',
+            'webhook_url' => 'https://prepa.sn/afripay/webhooks/dexpay',
             'payment_url' => $paymentUrl,
+            'expires_at' => '2026-11-27T15:10:26.334Z',
             'status' => 'initiated',
-            'transaction_id' => 'dex_tx_1',
+            'isSandbox' => true,
+            'payment_attempt' => [
+                'id' => '6b084be30e6f0ae4570e2cdc',
+                'transaction_id' => 'dex_tx_1',
+                'operator' => 'sandbox',
+                'status' => 'pending',
+            ],
+            'sandbox_payment_url' => $paymentUrl,
         ],
     ];
 }
@@ -82,7 +102,8 @@ it('ouvre une session avec le corps attendu par DexPay', function () {
         'error_url' => 'https://prepa.sn/erreur',
     ]);
 
-    expect($result['redirect_url'])->toBe('https://pay.dexpay.africa/checkout/abc');
+    // L'hôte réel de leur page de paiement, relevé le 26/11/2026.
+    expect($result['redirect_url'])->toBe('https://checkout.dexpay.africa/sandbox/REF');
 
     Http::assertSent(function ($request) {
         $body = $request->data();
@@ -114,8 +135,28 @@ it('garde la transaction en attente tant que personne n a paye', function () {
     ])['transaction'];
 
     expect($transaction->status)->toBe(TransactionStatus::Pending)
+        // Pris sous payment_attempt : la racine de la réponse de création
+        // n'en porte aucun.
         ->and($transaction->gateway_reference)->toBe('dex_tx_1');
 });
+
+it('remonte le refus quand la reference existe deja', function () {
+    // Relevé le 26/11/2026 : un doublon de référence répond 400, et non le
+    // 409 que leur référence annonce. Le message est explicite, on le laisse
+    // remonter tel quel dans l'exception.
+    Http::fake([DEXPAY_SESSIONS => Http::response([
+        'statusCode' => 400,
+        'message' => 'A checkout session with reference "CMD-26-0001" already exists',
+        'error' => 'Bad Request',
+    ], 400)]);
+
+    app(PaymentManager::class)->via('dexpay')->charge([
+        'amount' => 1500,
+        'reference' => 'CMD-26-0001',
+        'success_url' => 'https://prepa.sn/retour',
+        'error_url' => 'https://prepa.sn/erreur',
+    ]);
+})->throws(RuntimeException::class, 'already exists');
 
 it('refuse d ouvrir un paiement sans cle publique', function () {
     config(['afripay.gateways.dexpay.api_key' => '']);
@@ -281,13 +322,16 @@ it('refuse d encaisser un montant qui ne correspond pas', function () {
 it('lit le statut d une session par notre propre reference', function () {
     $transaction = dexpayPending('CMD-26-0011');
 
+    // La lecture rend la session À PLAT, sans enveloppe « data », à la
+    // différence de la création. Relevé sur leur bac à sable le 26/11/2026.
     Http::fake([DEXPAY_SESSIONS.'/CMD-26-0011' => Http::response([
-        'data' => [
-            'reference' => 'CMD-26-0011',
-            'status' => 'completed',
-            'amount' => 1500,
-            'currency' => 'XOF',
-        ],
+        'id' => '6b084be20e6f0ae4570e2cd0',
+        'reference' => 'CMD-26-0011',
+        'item_name' => 'Annales ASECNA',
+        'amount' => 1500,
+        'currency' => 'XOF',
+        'status' => 'completed',
+        'isSandbox' => true,
     ], 200)]);
 
     // Chez DexPay la session s'interroge par NOTRE référence, pas par un

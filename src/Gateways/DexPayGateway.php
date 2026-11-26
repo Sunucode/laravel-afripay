@@ -259,16 +259,35 @@ class DexPayGateway extends AbstractGateway implements SettlesFromGateway
 
     /**
      * L'identifiant de la transaction chez eux, quand ils en donnent un. Il ne
-     * sert pas à interroger le statut, mais à rapprocher un paiement de leur
-     * tableau de bord le jour où il faut en discuter avec leur support.
+     * sert jamais à interroger le statut, qui s'ouvre avec NOTRE référence :
+     * il sert à rapprocher un paiement de leur tableau de bord le jour où il
+     * faut en discuter avec leur support.
+     *
+     * IL EST SOUVENT ABSENT À LA CRÉATION, et c'est normal. Relevé sur leur
+     * bac à sable le 26 novembre 2026 : la réponse de création ne porte ni
+     * `id` ni `transaction_id` à sa racine. En bac à sable une tentative de
+     * paiement est ouverte d'office et l'identifiant se trouve sous
+     * `payment_attempt`, ce qui n'arrive pas en production où personne n'a
+     * encore choisi d'opérateur. Le webhook, lui, le porte.
      *
      * @param  array<string, mixed>  $corps
      */
     private function identifiant(array $corps): ?string
     {
-        foreach (['transaction_id', 'checkout_session_id', 'external_transaction_id'] as $champ) {
-            if (is_string($corps[$champ] ?? null) && $corps[$champ] !== '') {
-                return $corps[$champ];
+        $attempt = is_array($corps['payment_attempt'] ?? null) ? $corps['payment_attempt'] : [];
+
+        $candidats = [
+            $corps['transaction_id'] ?? null,
+            $attempt['transaction_id'] ?? null,
+            $corps['checkout_session_id'] ?? null,
+            $corps['external_transaction_id'] ?? null,
+            // L'identifiant de la session, que seule la lecture rend.
+            $corps['id'] ?? null,
+        ];
+
+        foreach ($candidats as $valeur) {
+            if (is_string($valeur) && $valeur !== '') {
+                return $valeur;
             }
         }
 
