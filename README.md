@@ -1,6 +1,6 @@
 # AfriPay - Unified Payment Gateway for Africa
 
-**Accept payments from Wave, Orange Money, PayDunya, PayTech, Bictorys, Stripe & PayPal in your Laravel app with a single, clean API.**
+**Accept payments from Wave, Orange Money, PayDunya, PayTech, Bictorys, DexPay, Stripe & PayPal in your Laravel app with a single, clean API.**
 
 [![Latest Version on Packagist](https://img.shields.io/packagist/v/sunucode/afripay.svg)](https://packagist.org/packages/sunucode/afripay)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -52,6 +52,7 @@ AfriPay::via('orange_money')->charge([...]);
 | **PayDunya** | SN, CI, BJ, TG, BF, ML | Multi-canal | Production |
 | **PayTech** | SN | Multi-canal | Production |
 | **Bictorys** | SN, CI (autres selon le compte) | Multi-canal | Production |
+| **DexPay** | SN, CI, CM, BJ, BF, GN (selon le compte) | Multi-canal | Non éprouvée |
 | **Stripe** | Global | Carte bancaire | Production |
 | **PayPal** | Global | International | Production |
 
@@ -160,6 +161,17 @@ BICTORYS_API_KEY=public-...
 BICTORYS_WEBHOOK_SECRET=...
 BICTORYS_API_URL=https://api.test.bictorys.com
 BICTORYS_COUNTRY=SN
+
+# DexPay — livré désactivé. NON ÉPROUVÉE contre leur API : écrite d'après une
+# documentation qui se contredit sur plusieurs points (voir le CHANGELOG).
+# Ne pas l'activer en production avant de l'avoir passée sur leur bac à sable.
+AFRIPAY_DEXPAY_ENABLED=true
+# Clé publique (x-api-key) : ouvre les sessions, lit les statuts
+DEXPAY_API_KEY=pk_test_...
+# Clé secrète : ne part jamais dans un appel, elle signe les webhooks reçus
+DEXPAY_API_SECRET=sk_test_...
+# Bac à sable : https://api-sandbox.dexpay.africa/api/v1
+DEXPAY_API_URL=https://api.dexpay.africa/api/v1
 ```
 
 ### Utilisation

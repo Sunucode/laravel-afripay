@@ -43,6 +43,13 @@ abstract class TestCase extends BaseTestCase
 
         // `enabled` est explicite : la passerelle est livrée désactivée, et
         // sans cela sa route de webhook ne serait pas enregistrée ici.
+        $app['config']->set('afripay.gateways.dexpay', [
+            'enabled' => true,
+            'api_key' => 'pk_test_cle_publique',
+            'api_secret' => 'sk_test_cle_secrete',
+            'base_url' => 'https://api-sandbox.dexpay.africa/api/v1',
+        ]);
+
         $app['config']->set('afripay.gateways.bictorys', [
             'enabled' => true,
             'api_key' => 'test_public_key',

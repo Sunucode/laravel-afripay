@@ -15,6 +15,7 @@ $routes = [
     'paytech' => ['paytech', 'paytech'],
     'paypal' => ['paypal', 'paypal'],
     'bictorys' => ['bictorys', 'bictorys'],
+    'dexpay' => ['dexpay', 'dexpay'],
 ];
 
 Route::middleware('throttle:60,1')

@@ -47,6 +47,34 @@ class SignatureVerifier
     }
 
     /**
+     * Vérifie la signature d'un webhook DexPay.
+     *
+     * HMAC-SHA256 du corps BRUT, en hexadécimal minuscule, sans préfixe,
+     * porté par l'en-tête `X-Webhook-Signature`. Le secret est la clé API
+     * secrète (`sk_...`) du compte : DexPay n'a pas de secret de webhook
+     * séparé, donc faire tourner la clé change aussi cette signature.
+     *
+     * AUCUNE PROTECTION CONTRE LE REJEU N'EST POSSIBLE ICI, et il faut le
+     * savoir : DexPay envoie bien un `X-Webhook-Timestamp`, mais il ne fait
+     * pas partie de ce qui est signé. S'en servir pour borner l'âge d'une
+     * notification reviendrait à faire confiance à une valeur que n'importe
+     * qui peut réécrire. La protection tient donc ailleurs : `transition()`
+     * ne fait sortir une transaction de l'attente qu'une seule fois, sous
+     * verrou, donc une notification rejouée ne règle rien une deuxième fois.
+     *
+     * Le corps doit être celui reçu, octet pour octet. Le ré-encoder en JSON
+     * change les espaces ou l'ordre des clés, et la signature ne tombe plus.
+     */
+    public static function verifyDexPaySignature(string $signature, string $rawBody, string $secret): bool
+    {
+        if ($signature === '' || $secret === '') {
+            return false;
+        }
+
+        return hash_equals(hash_hmac('sha256', $rawBody, $secret), mb_strtolower(trim($signature)));
+    }
+
+    /**
      * Verify a Stripe webhook signature.
      *
      * @throws \RuntimeException

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.3.0
+
+DexPay, en page hébergée. Version mineure : rien ne change pour les projets qui ne l'activent pas.
+
+**Cette passerelle n'a pas encore vu leur API.** Elle est écrite d'après la documentation de DexPay, qui se contredit sur plusieurs points décisifs, et elle est livrée désactivée. Elle ne doit pas encaisser un franc avant d'être passée sur leur bac à sable.
+
+### Ajouté
+
+- **Passerelle `dexpay`** (Sénégal, Côte d'Ivoire, Cameroun, Bénin, Burkina, Guinée selon ce que le compte a d'activé). Un POST ouvre une session de paiement, DexPay rend une adresse de page hébergée où le client choisit Wave, Orange Money ou sa carte. Même forme que PayTech et Bictorys : une URL à ouvrir, un webhook qui règle. Elle implémente `SettlesFromGateway`.
+- **`SignatureVerifier::verifyDexPaySignature()`** : HMAC-SHA256 du corps brut, hexadécimal minuscule, comparé à temps constant.
+- **Route `POST {webhook_path}/dexpay`** et sa méthode sur le contrôleur, comme les sept autres.
+- **Cas `Gateway::DexPay`** dans l'enum, avec son libellé et ses pays.
+
+### Ce que leur documentation ne tranche pas
+
+Neuf points se contredisent d'une page à l'autre de `docs.dexpay.africa`. Chacun a été traité en acceptant les deux formes plutôt qu'en pariant sur l'une, parce que se tromper signifierait des paiements encaissés que la plateforme ignore. Les trois qui comptent :
+
+- **Le corps du webhook.** Le guide le montre à plat, la référence des événements le montre sous une clé `data`. Les deux sont lus.
+- **Le statut du succès.** « completed » dans le guide, « success » dans la référence. Les deux valent un paiement réussi.
+- **Le bac à sable.** Leur page d'authentification donne un hôte dédié, leurs exemples utilisent l'hôte de production avec des clés `pk_test_`. L'adresse est donc réglable par `DEXPAY_API_URL`.
+
+Les six autres (adresse de l'endpoint de tentative, casse de `payment_method`, unités du montant, devises acceptées, code de refus d'une référence en double, délais de renvoi) sont consignés dans les commentaires de `DexPayGateway`.
+
+### Ce qui n'est pas couvert, et pourquoi
+
+- **Le mode « tentative »**, qui permettrait de choisir l'opérateur depuis notre propre interface au lieu de la page hébergée. C'est la partie la plus contradictoire de leur documentation : deux adresses différentes pour le même appel. À écrire une fois le bac à sable ouvert.
+- **Les remboursements.** Le webhook `checkout.refunded` est reconnu et journalisé en avertissement, mais aucun remboursement n'est prononcé tout seul : c'est une décision métier, et `transition()` ne touche de toute façon qu'une transaction encore en attente.
+
+### Une limite à connaître
+
+**Aucune protection contre le rejeu n'est possible sur les webhooks DexPay.** Ils envoient bien un `X-Webhook-Timestamp`, mais il ne fait pas partie de ce qui est signé : s'en servir pour borner l'âge d'une notification reviendrait à faire confiance à une valeur que n'importe qui peut réécrire. La protection tient donc ailleurs, là où elle tient déjà pour les autres passerelles : `transition()` ne fait sortir une transaction de l'attente qu'une seule fois, sous verrou. Une notification rejouée ne règle rien une deuxième fois et ne déclenche aucun second événement.
+
 ## 2.2.0
 
 Bictorys, en page hébergée. Version mineure : rien ne change pour les projets qui ne l'activent pas.
