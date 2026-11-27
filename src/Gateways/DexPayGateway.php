@@ -111,46 +111,121 @@ class DexPayGateway extends AbstractGateway implements ChargesViaOperator, Settl
      * Une liste vide n'est pas une erreur : elle dit « je ne sais pas », et la
      * boutique retombe alors sur la page hébergée, qui marche toujours.
      *
-     * @return array<int, array{code: string, name: string, type: string}>
+     * CHAQUE OPÉRATEUR DIT SA DEVISE, et c'est le champ qui décide. Relevé le
+     * 27 novembre 2026 sur le compte SAMABAC : Orange Money Guinée encaisse en
+     * GNF et les deux opérateurs camerounais en XAF, quand les neuf autres
+     * sont en XOF. Une boutique qui facture en XOF ne peut donc pas proposer
+     * la tuile guinéenne sans savoir si la passerelle convertit. Le package
+     * rend l'information et ne tranche pas : c'est à l'appelant de comparer.
+     *
+     * @return array<int, array{code: string, name: string, type: string, currency: string, logo: string, fee: float|null}>
      */
     public function operators(string $country = 'SN'): array
     {
         $pays = strtoupper($country);
+        $cle = 'afripay.dexpay.operateurs.'.$pays;
 
-        return Cache::remember('afripay.dexpay.operateurs.'.$pays, now()->addHour(), function () use ($pays) {
+        $enCache = Cache::get($cle);
+
+        if (is_array($enCache)) {
+            return $enCache;
+        }
+
+        $operateurs = $this->lireLeCatalogue($pays);
+
+        // Une lecture incomplète ne va pas en cache : garder une heure une
+        // liste tronquée priverait l'acheteur de son opérateur sans que rien
+        // ne le signale. Faute de liste, la boutique retombe sur la page
+        // hébergée et on réessaiera à la requête suivante.
+        if ($operateurs !== null) {
+            Cache::put($cle, $operateurs, now()->addHour());
+        }
+
+        return $operateurs ?? [];
+    }
+
+    /**
+     * Le catalogue complet d'un pays, ou null si la lecture a échoué.
+     *
+     * LEUR CATALOGUE EST PAGINÉ, ce que leur documentation ne dit pas : dix
+     * lignes par page et un drapeau `hasNextPage`. Ne lire que la première
+     * page, comme on le faisait, tronque la liste dès qu'un compte ouvre plus
+     * de dix opérateurs. Constaté le 27 novembre 2026 : le catalogue complet
+     * en compte treize, et les trois opérateurs béninois manquaient à l'appel.
+     *
+     * @return array<int, array{code: string, name: string, type: string, currency: string, logo: string, fee: float|null}>|null
+     */
+    private function lireLeCatalogue(string $pays): ?array
+    {
+        $operateurs = [];
+
+        // La borne évite une boucle sans fin si le drapeau restait vrai.
+        for ($page = 1; $page <= 10; $page++) {
             try {
                 $response = Http::withHeaders(['x-api-key' => $this->apiKey()])
                     ->acceptJson()
                     ->get($this->baseUrl().'/payment-providers', [
                         'filters[provider_country]' => $pays,
                         'filters[provider_status]' => 'active',
+                        'page' => $page,
                     ]);
             } catch (\Throwable $e) {
-                Log::warning('AfriPay DexPay: catalogue des opérateurs injoignable', ['erreur' => $e->getMessage()]);
+                Log::warning('AfriPay DexPay: catalogue des opérateurs injoignable', [
+                    'pays' => $pays,
+                    'erreur' => $e->getMessage(),
+                ]);
 
-                return [];
+                return null;
             }
 
             if (! $response->successful()) {
-                return [];
+                Log::warning('AfriPay DexPay: catalogue des opérateurs refusé', [
+                    'pays' => $pays,
+                    'status' => $response->status(),
+                ]);
+
+                return null;
             }
 
-            $operateurs = [];
+            $corps = is_array($response->json()) ? $response->json() : [];
 
-            foreach ($response->json('data') ?? [] as $fournisseur) {
+            foreach ($corps['data'] ?? [] as $fournisseur) {
                 $code = $fournisseur['provider_short_name'] ?? null;
 
-                if (is_string($code) && $code !== '') {
-                    $operateurs[] = [
-                        'code' => $code,
-                        'name' => (string) ($fournisseur['provider_name'] ?? $code),
-                        'type' => (string) ($fournisseur['provider_type'] ?? 'mobile_money'),
-                    ];
+                if (! is_string($code) || $code === '') {
+                    continue;
                 }
+
+                $operateurs[] = [
+                    'code' => $code,
+                    // Leur champ porte parfois une espace finale, « MTN ».
+                    'name' => trim((string) ($fournisseur['provider_name'] ?? $code)),
+                    'type' => (string) ($fournisseur['provider_type'] ?? 'mobile_money'),
+                    'currency' => strtoupper((string) ($fournisseur['provider_currency'] ?? '')),
+                    // Ils hébergent les logos : une boutique multi-pays n'a
+                    // donc aucune image à aller chercher ailleurs. Vide pour
+                    // Celtiis Bénin, que l'appelant doit savoir afficher sans.
+                    'logo' => (string) ($fournisseur['provider_logo'] ?? ''),
+                    // Commission annoncée, en pourcentage. Informative : elle
+                    // n'entre dans aucun calcul ici, mais elle va de 1,5 à
+                    // 2,7 % selon l'opérateur et le marchand a le droit de la
+                    // voir sans ouvrir leur tableau de bord.
+                    'fee' => is_numeric($fournisseur['provider_fee'] ?? null)
+                        ? (float) $fournisseur['provider_fee']
+                        : null,
+                ];
             }
 
-            return $operateurs;
-        });
+            if (! ($corps['hasNextPage'] ?? false)) {
+                return $operateurs;
+            }
+        }
+
+        // Dix pages lues et le drapeau en annonce encore : on préfère ne rien
+        // rendre plutôt qu'une liste dont on sait qu'elle est incomplète.
+        Log::warning('AfriPay DexPay: catalogue des opérateurs anormalement long', ['pays' => $pays]);
+
+        return null;
     }
 
     /**

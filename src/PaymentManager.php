@@ -213,7 +213,7 @@ class PaymentManager
      * An empty list on a gateway that knows nothing of operators, so a caller
      * can always ask and simply get no choice to offer.
      *
-     * @return array<int, array{code: string, name: string, type: string}>
+     * @return array<int, array{code: string, name: string, type: string, currency: string, logo: string, fee: float|null}>
      */
     public function operators(string $country = 'SN'): array
     {

@@ -31,7 +31,18 @@ interface ChargesViaOperator
      * depends on the merchant account, and a hard-coded list would offer a
      * buyer an operator that refuses them.
      *
-     * @return array<int, array{code: string, name: string, type: string}>
+     * `currency` is the operator's own settlement currency, not the
+     * merchant's, and the caller must compare the two before offering a tile.
+     * They differ: on one real account, Orange Money Guinea settles in GNF
+     * and both Cameroonian operators in XAF, while the nine others are in
+     * XOF. A shop pricing in XOF cannot charge the Guinean tile unless the
+     * gateway converts, which is the gateway's answer to give, not ours.
+     *
+     * `logo` is a URL the gateway hosts, so a multi-country checkout has no
+     * images to source. It can be empty, and a caller must render a tile
+     * without one. `fee` is the announced percentage, informative only.
+     *
+     * @return array<int, array{code: string, name: string, type: string, currency: string, logo: string, fee: float|null}>
      */
     public function operators(string $country = 'SN'): array;
 

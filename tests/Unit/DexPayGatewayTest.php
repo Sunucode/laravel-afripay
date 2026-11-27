@@ -524,24 +524,72 @@ it('ne tente meme pas l operateur sans numero utilisable', function () {
     Http::assertNotSent(fn ($request) => str_contains($request->url(), 'transaction-attempt'));
 });
 
+/*
+ * Les réponses de ces trois tests sont celles relevées le 27 novembre 2026 sur
+ * le compte SAMABAC, champ pour champ, espace finale de « MTN » comprise.
+ */
 it('lit les operateurs ouverts sur le compte, et ne les relit pas a chaque fois', function () {
     Http::fake([DEXPAY_OPERATEURS => Http::response(['data' => [
-        ['provider_name' => 'Wave', 'provider_short_name' => 'wave_sn', 'provider_type' => 'mobile_money', 'provider_status' => 'active'],
-        ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_sn', 'provider_type' => 'mobile_money', 'provider_status' => 'active'],
-    ]], 200)]);
+        ['provider_name' => 'Wave', 'provider_short_name' => 'wave_sn', 'provider_logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/wave.png', 'provider_country' => 'SN', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money', 'provider_status' => 'active', 'provider_fee' => 1.5],
+        ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_sn', 'provider_logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/om.png', 'provider_country' => 'SN', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money', 'provider_status' => 'active', 'provider_fee' => 1.5],
+    ], 'hasNextPage' => false], 200)]);
 
-    $passerelle = app(PaymentManager::class)->via('dexpay');
+    $attendu = [
+        ['code' => 'wave_sn', 'name' => 'Wave', 'type' => 'mobile_money', 'currency' => 'XOF', 'logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/wave.png', 'fee' => 1.5],
+        ['code' => 'om_sn', 'name' => 'Orange Money', 'type' => 'mobile_money', 'currency' => 'XOF', 'logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/om.png', 'fee' => 1.5],
+    ];
 
-    expect($passerelle->operators('SN'))->toBe([
-        ['code' => 'wave_sn', 'name' => 'Wave', 'type' => 'mobile_money'],
-        ['code' => 'om_sn', 'name' => 'Orange Money', 'type' => 'mobile_money'],
-    ]);
+    expect(app(PaymentManager::class)->via('dexpay')->operators('SN'))->toBe($attendu);
 
     // Un tunnel de paiement n'attend pas un appel réseau pour afficher trois
     // boutons : la liste bouge en semaines, elle est gardée une heure.
-    $passerelle->operators('SN');
+    //
+    // `via()` est à usage unique, le gestionnaire l'oublie après chaque
+    // opération : il faut le redemander. Sans cela ce test passait sans rien
+    // prouver, le second appel retombant sur la passerelle par défaut, qui ne
+    // sait rien des opérateurs et rend une liste vide sans appeler personne.
+    expect(app(PaymentManager::class)->via('dexpay')->operators('SN'))->toBe($attendu);
 
     Http::assertSentCount(1);
+});
+
+it('rend la devise de l operateur, qui n est pas toujours celle de la boutique', function () {
+    Http::fake([DEXPAY_OPERATEURS => Http::response(['data' => [
+        ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_gn', 'provider_logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/om.png', 'provider_country' => 'GN', 'provider_currency' => 'GNF', 'provider_type' => 'mobile_money', 'provider_status' => 'active', 'provider_fee' => 2.5],
+    ], 'hasNextPage' => false], 200)]);
+
+    // Orange Money Guinée encaisse en franc guinéen quand SAMABAC facture en
+    // XOF. Le package ne tranche pas, il le dit : sans ce champ, la boutique
+    // afficherait une tuile incapable de débiter le montant annoncé.
+    expect(app(PaymentManager::class)->via('dexpay')->operators('GN'))->toBe([
+        ['code' => 'om_gn', 'name' => 'Orange Money', 'type' => 'mobile_money', 'currency' => 'GNF', 'logo' => 'https://dexchange-s3.s3.eu-north-1.amazonaws.com/icons/om.png', 'fee' => 2.5],
+    ]);
+});
+
+it('suit la pagination du catalogue, qui tronquait la liste a dix operateurs', function () {
+    Http::fake([DEXPAY_OPERATEURS => Http::sequence()
+        ->push(['data' => [
+            ['provider_name' => 'Wave', 'provider_short_name' => 'wave_sn', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+        ], 'hasNextPage' => true], 200)
+        ->push(['data' => [
+            // Leur champ porte une espace finale, et une tuile ne doit pas
+            // l'afficher.
+            ['provider_name' => 'MTN ', 'provider_short_name' => 'mtn_bj', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+            ['provider_name' => 'Celtiis', 'provider_short_name' => 'celtiis_bj', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+        ], 'hasNextPage' => false], 200),
+    ]);
+
+    // Leur catalogue rend dix lignes par page. Ne lire que la première
+    // omettait les trois opérateurs béninois sans que rien ne le signale.
+    $operateurs = app(PaymentManager::class)->via('dexpay')->operators('BJ');
+
+    expect(array_column($operateurs, 'code'))->toBe(['wave_sn', 'mtn_bj', 'celtiis_bj'])
+        ->and($operateurs[1]['name'])->toBe('MTN')
+        // Celtiis Bénin n'a pas de logo chez eux : l'appelant doit savoir
+        // afficher la tuile sans image plutôt que casser.
+        ->and($operateurs[2]['logo'])->toBe('');
+
+    Http::assertSentCount(2);
 });
 
 it('n offre aucun operateur plutot que d en inventer quand le catalogue tombe', function () {
@@ -550,4 +598,25 @@ it('n offre aucun operateur plutot que d en inventer quand le catalogue tombe', 
     // Liste vide veut dire « je ne sais pas » : la boutique retombe alors sur
     // la page hébergée, qui marche toujours.
     expect(app(PaymentManager::class)->via('dexpay')->operators('CI'))->toBe([]);
+});
+
+it('ne garde pas en cache une liste qu il sait incomplete', function () {
+    Http::fake([DEXPAY_OPERATEURS => Http::sequence()
+        ->push(['data' => [
+            ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_ci', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+        ], 'hasNextPage' => true], 200)
+        ->push([], 500)
+        ->push(['data' => [
+            ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_ci', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+            ['provider_name' => 'MTN', 'provider_short_name' => 'mtn_ci', 'provider_currency' => 'XOF', 'provider_type' => 'mobile_money'],
+        ], 'hasNextPage' => false], 200),
+    ]);
+
+    // La seconde page tombe : on ne rend rien, parce qu'une liste tronquée
+    // gardée une heure priverait un acheteur de son opérateur en silence.
+    expect(app(PaymentManager::class)->via('dexpay')->operators('CI'))->toBe([]);
+
+    // Et comme rien n'a été mis en cache, la requête suivante réessaie.
+    expect(array_column(app(PaymentManager::class)->via('dexpay')->operators('CI'), 'code'))
+        ->toBe(['om_ci', 'mtn_ci']);
 });

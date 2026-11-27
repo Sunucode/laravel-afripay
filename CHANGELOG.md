@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.5.0
+
+Le catalogue des opérateurs dit enfin sa devise, son logo et sa commission, et il n'est plus tronqué. Version mineure : les trois champs s'ajoutent à ceux rendus, rien ne disparaît.
+
+### Ajouté
+
+- **`currency` sur chaque opérateur**, sa devise d'encaissement, qui n'est pas toujours celle de la boutique. Relevé le 27 novembre 2026 sur un compte réel : Orange Money Guinée encaisse en **GNF** et les deux opérateurs camerounais en **XAF**, quand les neuf autres sont en XOF. Une boutique qui facture en XOF ne peut donc pas proposer la tuile guinéenne sans savoir si la passerelle convertit. Le package rend l'information et ne tranche pas : comparer les deux devises est le travail de l'appelant.
+- **`logo` sur chaque opérateur**, une adresse que la passerelle héberge. Un tunnel multi-pays n'a donc aucune image à aller chercher ailleurs. Elle peut être vide, et c'est le cas de Celtiis Bénin : un appelant doit savoir afficher une tuile sans image plutôt que casser.
+- **`fee`**, la commission annoncée en pourcentage, ou `null`. Informative, elle n'entre dans aucun calcul. Elle va de 1,5 % (Wave, Orange Money et Mixx au Sénégal, MTN Côte d'Ivoire) à 2,7 % (Cameroun), et le marchand a le droit de la voir sans ouvrir leur tableau de bord.
+
+### Corrigé
+
+- **Le catalogue était tronqué à dix opérateurs.** Leur API pagine, ce que leur documentation ne dit pas : dix lignes par page et un drapeau `hasNextPage`. On ne lisait que la première page. Sur le compte éprouvé, le catalogue complet en compte treize, et **les trois opérateurs béninois manquaient à l'appel** sans que rien ne le signale. `operators()` suit maintenant la pagination, borné à dix pages.
+- **Une lecture incomplète n'est plus mise en cache.** Si une page tombe en cours de lecture, la méthode rend une liste vide au lieu d'une liste partielle, et ne garde rien : sans cela, une coupure réseau d'une seconde privait un acheteur de son opérateur pendant une heure, en silence. Un catalogue injoignable rend toujours une liste vide, jamais une erreur, et la boutique retombe sur la page hébergée.
+- **L'espace finale de `provider_name` est retirée.** Leur champ rend « MTN » avec une espace, qu'une tuile ne doit pas afficher.
+
+### Au passage
+
+`via()` est à usage unique, le gestionnaire l'oublie après chaque opération. Le test qui vérifiait le cache du catalogue ne prouvait donc rien : son second appel retombait sur la passerelle par défaut, qui ne sait rien des opérateurs et rend une liste vide sans appeler personne. Corrigé, et le cache est maintenant réellement couvert.
+
 ## 2.4.0
 
 Choisir l'opérateur soi-même, au lieu de la page de la passerelle. Version mineure : rien ne change pour qui n'appelle pas les nouvelles méthodes.
