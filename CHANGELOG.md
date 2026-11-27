@@ -14,7 +14,11 @@ La page hébergée de DexPay demande le pays, le moyen de paiement, l'opérateur
 
 ### Deux comportements à connaître avant de s'en servir
 
-- **`mode` dit quoi faire, et ce n'est pas un détail.** `redirect` : ouvrir `redirect_url`, la page de l'opérateur lui-même (Wave rend une adresse `pay.wave.com`). `push` : il n'y a rien à ouvrir, l'opérateur a envoyé une demande sur le téléphone de l'acheteur, et la boutique doit afficher un écran d'attente qui le dit. Orange Money est dans ce cas.
+- **`mode` dit quoi faire.** `redirect` : ouvrir `redirect_url`, la page de l'opérateur lui-même. `push` : il n'y a rien à ouvrir, l'opérateur a sonné le téléphone de l'acheteur, et la boutique doit afficher un écran d'attente qui le dit.
+
+  **Les deux opérateurs essayés rendent un lien**, et c'est contraire à leur documentation : Wave répond `pay.wave.com`, Orange Money répond `sugu.orange-sonatel.com`, là où leur guide annonce une demande USSD sans rien à ouvrir pour Orange Money, MTN et Moov. Relevé le 27 novembre 2026 sur un vrai compte, avec un vrai numéro, page confirmée joignable (HTTP 200). Le cas `push` reste traité parce qu'un opérateur peut encore se comporter ainsi, pas parce qu'on en a vu un le faire.
+
+  **Une tentative vit dix minutes**, relevé sur la même sonde : un acheteur qui traîne doit pouvoir en relancer une.
 - **Le repli est systématique.** Un opérateur qui refuse, un numéro que la passerelle n'accepte pas, un réseau qui tombe : tout revient en `redirect` sur la page hébergée. Un acheteur devant un cul-de-sac coûte plus cher qu'un acheteur avec un écran de trop.
 
 Le catalogue des opérateurs est lu chez la passerelle et gardé une heure : ce qui est ouvert dépend du compte marchand, et une liste en dur proposerait un opérateur qui refusera l'acheteur. Un catalogue injoignable rend une liste vide, jamais une erreur.
