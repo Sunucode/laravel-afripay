@@ -6,6 +6,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use SunuCode\AfriPay\Contracts\ChargesOffSession;
+use SunuCode\AfriPay\Contracts\ChargesViaOperator;
 use SunuCode\AfriPay\Contracts\GatewayInterface;
 use SunuCode\AfriPay\Contracts\SettlesFromGateway;
 use SunuCode\AfriPay\Enums\TransactionStatus;
@@ -198,6 +199,58 @@ class PaymentManager
         $name = $gateway ?? $this->currentGateway ?? config('afripay.default', 'wave');
 
         return $this->gateway($name) instanceof ChargesOffSession;
+    }
+
+    /** Can this gateway be told which operator to charge, skipping its own page? */
+    public function supportsOperatorChoice(?string $name = null): bool
+    {
+        return $this->gateway($name ?? $this->currentGateway ?? config('afripay.default', 'wave')) instanceof ChargesViaOperator;
+    }
+
+    /**
+     * The operators this account can charge, for a country.
+     *
+     * An empty list on a gateway that knows nothing of operators, so a caller
+     * can always ask and simply get no choice to offer.
+     *
+     * @return array<int, array{code: string, name: string, type: string}>
+     */
+    public function operators(string $country = 'SN'): array
+    {
+        $gateway = $this->resolveGateway();
+        $this->currentGateway = null;
+
+        return $gateway instanceof ChargesViaOperator ? $gateway->operators($country) : [];
+    }
+
+    /**
+     * Open a payment on a named operator, skipping the gateway's own page.
+     *
+     * Falls back to `charge()` on a gateway that cannot do it, so a shop can
+     * offer the shorter path where it exists without branching twice.
+     *
+     * @return array{transaction: Transaction, redirect_url: ?string, mode: string}
+     */
+    public function chargeViaOperator(array $params, string $operator): array
+    {
+        $name = $this->currentGateway ?? config('afripay.default', 'wave');
+
+        if (! $this->isEnabled($name)) {
+            $this->currentGateway = null;
+            throw new \RuntimeException("Gateway [{$name}] is disabled. Enable it with AFRIPAY_".strtoupper($name).'_ENABLED=true in your .env file.');
+        }
+
+        $gateway = $this->resolveGateway();
+
+        $result = $gateway instanceof ChargesViaOperator
+            ? $gateway->chargeViaOperator($params, $operator)
+            : $gateway->charge($params) + ['mode' => 'redirect'];
+
+        event(new PaymentInitiated($result['transaction'], $gateway->name()));
+
+        $this->currentGateway = null;
+
+        return $result;
     }
 
     /**

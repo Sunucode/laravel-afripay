@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.0
+
+Choisir l'opérateur soi-même, au lieu de la page de la passerelle. Version mineure : rien ne change pour qui n'appelle pas les nouvelles méthodes.
+
+La page hébergée de DexPay demande le pays, le moyen de paiement, l'opérateur et un numéro que la boutique a déjà. Trois ou quatre écrans avant qu'un franc ne bouge, et chaque écran perd des acheteurs. Mesuré sur SAMABAC du 1er au 27 novembre 2026 : **56 % de conversion sur 439 paiements ouverts par PayDunya, 59 % sur 74 par Bictorys**. Quatre acheteurs sur dix ouvrent un paiement et ne le terminent pas, quelle que soit la passerelle, ce qui désigne le parcours et non le prestataire.
+
+### Ajouté
+
+- **Contrat `ChargesViaOperator`**, optionnel comme `SettlesFromGateway` et `ChargesOffSession`. Deux méthodes : `operators($pays)` pour ce que le compte peut vraiment débiter, et `chargeViaOperator($params, $operateur)` pour ouvrir le paiement sans la page de la passerelle.
+- **`DexPayGateway` l'implémente.** Relevé le 27 novembre 2026 contre leur API : le chemin est `/checkout-sessions/{ref}/transaction-attempt` et non `/attempts` comme l'écrit leur guide, et l'appel n'exige aucune clé.
+- **`PaymentManager::operators()`, `chargeViaOperator()` et `supportsOperatorChoice()`.** Une passerelle qui ne sait pas faire retombe sur `charge()`, donc une boutique peut offrir le chemin court là où il existe sans écrire deux fois son tunnel.
+
+### Deux comportements à connaître avant de s'en servir
+
+- **`mode` dit quoi faire, et ce n'est pas un détail.** `redirect` : ouvrir `redirect_url`, la page de l'opérateur lui-même (Wave rend une adresse `pay.wave.com`). `push` : il n'y a rien à ouvrir, l'opérateur a envoyé une demande sur le téléphone de l'acheteur, et la boutique doit afficher un écran d'attente qui le dit. Orange Money est dans ce cas.
+- **Le repli est systématique.** Un opérateur qui refuse, un numéro que la passerelle n'accepte pas, un réseau qui tombe : tout revient en `redirect` sur la page hébergée. Un acheteur devant un cul-de-sac coûte plus cher qu'un acheteur avec un écran de trop.
+
+Le catalogue des opérateurs est lu chez la passerelle et gardé une heure : ce qui est ouvert dépend du compte marchand, et une liste en dur proposerait un opérateur qui refusera l'acheteur. Un catalogue injoignable rend une liste vide, jamais une erreur.
+
 ## 2.3.2
 
 DexPay : l'acheteur revenait sur une page qui ne savait pas ce qu'il avait payé.

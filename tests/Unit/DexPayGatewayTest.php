@@ -409,3 +409,145 @@ it('accroche la reference sans ecraser une interrogation deja presente', functio
             && $body['failure_url'] === 'https://prepa.sn/erreur?reference=CMD-26-0012';
     });
 });
+
+/*
+|--------------------------------------------------------------------------
+| Le mode opérateur : éviter la page de DexPay
+|--------------------------------------------------------------------------
+|
+| Leur page hébergée demande le pays, le moyen de paiement, l'opérateur et un
+| numéro que la boutique a déjà. Trois ou quatre écrans avant qu'un franc ne
+| bouge, et chaque écran perd des acheteurs : sur SAMABAC, 41 à 44 % des
+| paiements ouverts n'ont jamais été terminés, quelle que soit la passerelle.
+|
+| Les formes de réponse employées ici sont celles relevées sur leur API le
+| 27 novembre 2026, avec de vraies clés.
+|
+*/
+
+const DEXPAY_TENTATIVE = 'api-sandbox.dexpay.africa/api/v1/checkout-sessions/*/transaction-attempt';
+const DEXPAY_OPERATEURS = 'api-sandbox.dexpay.africa/api/v1/payment-providers*';
+
+function dexpayAvecClient(string $telephone = '+221770000000'): array
+{
+    return [
+        'amount' => 1500,
+        'reference' => 'CMD-26-0100',
+        'success_url' => 'https://samabac.sn/retour',
+        'error_url' => 'https://samabac.sn/erreur',
+        'metadata' => ['customer' => ['name' => 'Awa Ndiaye', 'phone' => $telephone, 'email' => 'awa@exemple.test']],
+    ];
+}
+
+it('envoie l acheteur directement chez Wave, sans la page DexPay', function () {
+    Http::fake([
+        DEXPAY_SESSIONS => Http::response(dexpaySession('CMD-26-0100'), 201),
+        DEXPAY_TENTATIVE => Http::response([
+            'id' => '6b09cf29627aaf737cb50896',
+            'transaction_id' => '6b09cf29627aaf737cb50890',
+            'operator' => 'wave_sn',
+            'status' => 'processing',
+            'is_active' => true,
+            'cashout_url' => 'https://pay.wave.com/c/cos-28rvyxjkr1zae?a=1500&c=XOF',
+        ], 201),
+    ]);
+
+    $resultat = app(PaymentManager::class)->via('dexpay')->chargeViaOperator(dexpayAvecClient(), 'wave_sn');
+
+    expect($resultat['mode'])->toBe('redirect')
+        // L'adresse de Wave lui-même, pas celle de DexPay.
+        ->and($resultat['redirect_url'])->toBe('https://pay.wave.com/c/cos-28rvyxjkr1zae?a=1500&c=XOF')
+        ->and($resultat['transaction']->status)->toBe(TransactionStatus::Pending);
+
+    Http::assertSent(function ($request) {
+        if (! str_contains($request->url(), 'transaction-attempt')) {
+            return false;
+        }
+
+        $corps = $request->data();
+
+        return $corps['operator'] === 'wave_sn'
+            && $corps['payment_method'] === 'mobile_money'
+            // Le pays se déduit du code opérateur, que DexPay suffixe lui-même.
+            && $corps['countryISO'] === 'SN'
+            && $corps['customer']['phone'] === '+221770000000';
+    });
+});
+
+it('n a rien a ouvrir quand l operateur sonne le telephone', function () {
+    Http::fake([
+        DEXPAY_SESSIONS => Http::response(dexpaySession('CMD-26-0100'), 201),
+        // Orange Money ne rend pas de lien : il envoie une demande sur le
+        // combiné de l'acheteur, qui valide là-bas.
+        DEXPAY_TENTATIVE => Http::response([
+            'id' => 'att_om_1',
+            'transaction_id' => 'dex_tx_om',
+            'operator' => 'om_sn',
+            'status' => 'pending',
+            'cashout_url' => null,
+        ], 201),
+    ]);
+
+    $resultat = app(PaymentManager::class)->via('dexpay')->chargeViaOperator(dexpayAvecClient(), 'om_sn');
+
+    expect($resultat['mode'])->toBe('push')
+        ->and($resultat['redirect_url'])->toBeNull();
+});
+
+it('retombe sur la page hebergee quand l operateur refuse', function () {
+    Http::fake([
+        DEXPAY_SESSIONS => Http::response(dexpaySession('CMD-26-0100'), 201),
+        DEXPAY_TENTATIVE => Http::response(['statusCode' => 400, 'message' => 'Operator not available'], 400),
+    ]);
+
+    $resultat = app(PaymentManager::class)->via('dexpay')->chargeViaOperator(dexpayAvecClient(), 'wave_sn');
+
+    // Un acheteur devant un cul-de-sac coûte plus cher qu'un acheteur avec un
+    // écran de trop : on lui rend la page hébergée plutôt qu'une erreur.
+    expect($resultat['mode'])->toBe('redirect')
+        ->and($resultat['redirect_url'])->toBe('https://checkout.dexpay.africa/sandbox/REF');
+});
+
+it('ne tente meme pas l operateur sans numero utilisable', function () {
+    Http::fake([
+        DEXPAY_SESSIONS => Http::response(dexpaySession('CMD-26-0100'), 201),
+        DEXPAY_TENTATIVE => Http::response([], 500),
+    ]);
+
+    // Sans indicatif, l'opérateur ne sait pas qui débiter. On ne lui invente
+    // pas de pays, et la page hébergée saura le demander.
+    $resultat = app(PaymentManager::class)->via('dexpay')->chargeViaOperator(dexpayAvecClient('770000000'), 'wave_sn');
+
+    expect($resultat['mode'])->toBe('redirect')
+        ->and($resultat['redirect_url'])->toBe('https://checkout.dexpay.africa/sandbox/REF');
+
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'transaction-attempt'));
+});
+
+it('lit les operateurs ouverts sur le compte, et ne les relit pas a chaque fois', function () {
+    Http::fake([DEXPAY_OPERATEURS => Http::response(['data' => [
+        ['provider_name' => 'Wave', 'provider_short_name' => 'wave_sn', 'provider_type' => 'mobile_money', 'provider_status' => 'active'],
+        ['provider_name' => 'Orange Money', 'provider_short_name' => 'om_sn', 'provider_type' => 'mobile_money', 'provider_status' => 'active'],
+    ]], 200)]);
+
+    $passerelle = app(PaymentManager::class)->via('dexpay');
+
+    expect($passerelle->operators('SN'))->toBe([
+        ['code' => 'wave_sn', 'name' => 'Wave', 'type' => 'mobile_money'],
+        ['code' => 'om_sn', 'name' => 'Orange Money', 'type' => 'mobile_money'],
+    ]);
+
+    // Un tunnel de paiement n'attend pas un appel réseau pour afficher trois
+    // boutons : la liste bouge en semaines, elle est gardée une heure.
+    $passerelle->operators('SN');
+
+    Http::assertSentCount(1);
+});
+
+it('n offre aucun operateur plutot que d en inventer quand le catalogue tombe', function () {
+    Http::fake([DEXPAY_OPERATEURS => Http::response([], 500)]);
+
+    // Liste vide veut dire « je ne sais pas » : la boutique retombe alors sur
+    // la page hébergée, qui marche toujours.
+    expect(app(PaymentManager::class)->via('dexpay')->operators('CI'))->toBe([]);
+});

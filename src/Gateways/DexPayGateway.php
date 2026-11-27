@@ -4,6 +4,8 @@ namespace SunuCode\AfriPay\Gateways;
 
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
+use SunuCode\AfriPay\Contracts\ChargesViaOperator;
 use SunuCode\AfriPay\Contracts\SettlesFromGateway;
 use SunuCode\AfriPay\Enums\TransactionStatus;
 use SunuCode\AfriPay\Models\Transaction;
@@ -31,7 +33,7 @@ use SunuCode\AfriPay\Support\SignatureVerifier;
  *
  * Doc : https://docs.dexpay.africa/introduction
  */
-class DexPayGateway extends AbstractGateway implements SettlesFromGateway
+class DexPayGateway extends AbstractGateway implements ChargesViaOperator, SettlesFromGateway
 {
     public function name(): string
     {
@@ -73,22 +75,7 @@ class DexPayGateway extends AbstractGateway implements SettlesFromGateway
             'metadata' => $params['metadata'] ?? null,
         ], fn ($value) => $value !== null);
 
-        $response = Http::withHeaders(['x-api-key' => $this->apiKey()])
-            ->asJson()
-            ->post($this->baseUrl().'/checkout-sessions', $body);
-
-        $data = is_array($response->json()) ? $response->json() : [];
-        $session = is_array($data['data'] ?? null) ? $data['data'] : $data;
-        $paymentUrl = $session['payment_url'] ?? null;
-
-        if (! $response->successful() || ! is_string($paymentUrl) || $paymentUrl === '') {
-            Log::error('AfriPay DexPay: ouverture du paiement refusée', [
-                'status' => $response->status(),
-                'body' => mb_substr($response->body(), 0, 500),
-            ]);
-
-            throw new \RuntimeException('DexPay checkout failed: '.($data['message'] ?? mb_substr($response->body(), 0, 200)));
-        }
+        $session = $this->ouvrirLaSession($body);
 
         $transaction = $this->createTransaction(array_merge($params, [
             'reference' => $reference,
@@ -106,9 +93,213 @@ class DexPayGateway extends AbstractGateway implements SettlesFromGateway
         ]);
 
         return [
-            'redirect_url' => $paymentUrl,
+            'redirect_url' => $session['payment_url'],
             'transaction' => $transaction,
+            'session' => $session,
         ];
+    }
+
+    /**
+     * Les opérateurs que ce compte peut vraiment débiter, pour un pays.
+     *
+     * Lus chez eux plutôt qu'écrits ici : ce qui est ouvert dépend du compte
+     * marchand, et une liste en dur proposerait à l'acheteur un opérateur qui
+     * le refusera. Gardés une heure en cache, parce que cette liste bouge en
+     * semaines et qu'un tunnel de paiement ne doit pas attendre un appel
+     * réseau pour afficher trois boutons.
+     *
+     * Une liste vide n'est pas une erreur : elle dit « je ne sais pas », et la
+     * boutique retombe alors sur la page hébergée, qui marche toujours.
+     *
+     * @return array<int, array{code: string, name: string, type: string}>
+     */
+    public function operators(string $country = 'SN'): array
+    {
+        $pays = strtoupper($country);
+
+        return Cache::remember('afripay.dexpay.operateurs.'.$pays, now()->addHour(), function () use ($pays) {
+            try {
+                $response = Http::withHeaders(['x-api-key' => $this->apiKey()])
+                    ->acceptJson()
+                    ->get($this->baseUrl().'/payment-providers', [
+                        'filters[provider_country]' => $pays,
+                        'filters[provider_status]' => 'active',
+                    ]);
+            } catch (\Throwable $e) {
+                Log::warning('AfriPay DexPay: catalogue des opérateurs injoignable', ['erreur' => $e->getMessage()]);
+
+                return [];
+            }
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $operateurs = [];
+
+            foreach ($response->json('data') ?? [] as $fournisseur) {
+                $code = $fournisseur['provider_short_name'] ?? null;
+
+                if (is_string($code) && $code !== '') {
+                    $operateurs[] = [
+                        'code' => $code,
+                        'name' => (string) ($fournisseur['provider_name'] ?? $code),
+                        'type' => (string) ($fournisseur['provider_type'] ?? 'mobile_money'),
+                    ];
+                }
+            }
+
+            return $operateurs;
+        });
+    }
+
+    /**
+     * Ouvre un paiement sur un opérateur nommé, sans passer par leur page.
+     */
+    public function chargeViaOperator(array $params, string $operator): array
+    {
+        $ouverture = $this->charge($params);
+        $transaction = $ouverture['transaction'];
+
+        $tentative = $this->ouvrirLaTentative((string) $transaction->reference, $operator, $params);
+
+        if ($tentative === null) {
+            // Repli sur la page hébergée : un acheteur devant un cul-de-sac
+            // coûte plus cher qu'un acheteur avec un écran de trop.
+            return [
+                'transaction' => $transaction,
+                'redirect_url' => $ouverture['redirect_url'],
+                'mode' => 'redirect',
+            ];
+        }
+
+        $transaction->update(['gateway_response' => array_merge(
+            is_array($transaction->gateway_response) ? $transaction->gateway_response : [],
+            ['payment_attempt' => $tentative],
+        )]);
+
+        $lien = $tentative['cashout_url'] ?? null;
+        $redirige = is_string($lien) && $lien !== '';
+
+        return [
+            'transaction' => $transaction,
+            'redirect_url' => $redirige ? $lien : null,
+            // Wave rend un lien à ouvrir. Orange Money ne rend rien : il a
+            // envoyé une demande sur le téléphone de l'acheteur, qui valide
+            // sur son combiné. Les deux se paient, mais pas sur le même écran.
+            'mode' => $redirige ? 'redirect' : 'push',
+        ];
+    }
+
+    /**
+     * La tentative de paiement, qui désigne l'opérateur.
+     *
+     * Rend null dès que quelque chose manque ou cloche, et l'appelant retombe
+     * alors sur la page hébergée. Relevé le 27/11/2026 sur leur API : le
+     * chemin est `/transaction-attempt` et non `/attempts` comme l'écrit leur
+     * guide, et l'appel n'exige aucune clé.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function ouvrirLaTentative(string $reference, string $operateur, array $params): ?array
+    {
+        $client = $params['metadata']['customer'] ?? null;
+        $telephone = is_array($client) ? ($client['phone'] ?? null) : null;
+
+        // Sans numéro utilisable, l'opérateur ne sait pas qui débiter. La page
+        // hébergée, elle, saura le demander.
+        if (! is_string($telephone) || preg_match('/^\+\d{8,15}$/', $telephone) !== 1) {
+            Log::info('AfriPay DexPay: pas de numéro exploitable, retour à la page hébergée', [
+                'reference' => $reference,
+            ]);
+
+            return null;
+        }
+
+        try {
+            $response = Http::asJson()->post(
+                $this->baseUrl().'/checkout-sessions/'.rawurlencode($reference).'/transaction-attempt',
+                [
+                    'payment_method' => 'mobile_money',
+                    'operator' => $operateur,
+                    'countryISO' => $this->pays($operateur, $params),
+                    'customer' => [
+                        'name' => (string) ($client['name'] ?? ''),
+                        'phone' => $telephone,
+                        'email' => (string) ($client['email'] ?? ''),
+                    ],
+                ]
+            );
+        } catch (\Throwable $e) {
+            Log::warning('AfriPay DexPay: tentative injoignable, retour à la page hébergée', [
+                'reference' => $reference,
+                'erreur' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('AfriPay DexPay: tentative refusée, retour à la page hébergée', [
+                'reference' => $reference,
+                'operateur' => $operateur,
+                'status' => $response->status(),
+                'body' => mb_substr($response->body(), 0, 300),
+            ]);
+
+            return null;
+        }
+
+        $corps = $response->json();
+
+        return is_array($corps) ? (is_array($corps['data'] ?? null) ? $corps['data'] : $corps) : null;
+    }
+
+    /**
+     * Le code pays de la tentative.
+     *
+     * Déduit du code opérateur, que DexPay construit lui-même en suffixant le
+     * pays (« wave_sn », « om_sn »). On ne devine rien : faute de suffixe
+     * lisible, la valeur vient des métadonnées de l'appel, et faute des deux
+     * la tentative échoue et la page hébergée reprend la main.
+     */
+    private function pays(string $operateur, array $params): string
+    {
+        $suffixe = str_contains($operateur, '_') ? substr((string) strrchr($operateur, '_'), 1) : '';
+
+        if (preg_match('/^[a-z]{2}$/i', $suffixe) === 1) {
+            return strtoupper($suffixe);
+        }
+
+        return strtoupper((string) ($params['metadata']['country'] ?? ''));
+    }
+
+    /**
+     * La session de paiement chez DexPay, ou une exception.
+     *
+     * @param  array<string, mixed>  $body
+     * @return array<string, mixed>
+     */
+    private function ouvrirLaSession(array $body): array
+    {
+        $response = Http::withHeaders(['x-api-key' => $this->apiKey()])
+            ->asJson()
+            ->post($this->baseUrl().'/checkout-sessions', $body);
+
+        $data = is_array($response->json()) ? $response->json() : [];
+        $session = is_array($data['data'] ?? null) ? $data['data'] : $data;
+        $paymentUrl = $session['payment_url'] ?? null;
+
+        if (! $response->successful() || ! is_string($paymentUrl) || $paymentUrl === '') {
+            Log::error('AfriPay DexPay: ouverture du paiement refusée', [
+                'status' => $response->status(),
+                'body' => mb_substr($response->body(), 0, 500),
+            ]);
+
+            throw new \RuntimeException('DexPay checkout failed: '.($data['message'] ?? mb_substr($response->body(), 0, 200)));
+        }
+
+        return $session;
     }
 
     /**
